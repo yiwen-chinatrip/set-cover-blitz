@@ -1,6 +1,6 @@
-import os,sys
+import os,sys,math
 sys.setrecursionlimit(10000)
-
+ITERS=40
 def solve_one(U,sets):
     full=(1<<U)-1
     sets=list({s for s in sets if s})
@@ -11,80 +11,140 @@ def solve_one(U,sets):
     sets.sort(key=lambda s:-s.bit_count())
     kept=[]
     for s in sets:
-        if any(s|t==t for t in kept): continue
-        kept.append(s)
+        for t in kept:
+            if s|t==t: break
+        else: kept.append(s)
     sets=kept
-    elem=[[] for _ in range(U)]
-    for s in sets:
+    # element reduction
+    sig=[0]*U
+    for j,s in enumerate(sets):
         m=s
         while m:
-            b=m&-m; elem[b.bit_length()-1].append(s); m^=b
-    # upper bounds: greedy variants
-    def greedy(score_pow=1,seed=0):
-        unc=full;c=0;rng=seed
-        while unc:
-            best=0;bs=-1.0
-            for s in sets:
-                g=(s&unc).bit_count()
-                if not g: continue
-                sc=g**score_pow
-                if seed:
-                    rng=(rng*1103515245+12345)&0x7fffffff
-                    sc*=0.85+0.3*(rng/0x7fffffff)
-                if sc>bs: bs=sc;best=s
-            unc&=~best;c+=1
-        return c
-    ub=min(greedy(1),greedy(2),greedy(0.5))
-    for seed in range(1,25):
-        v=greedy(1,seed*7919)
-        if v<ub: ub=v
-    maxsz=sets[0].bit_count()
-    lb=(U+maxsz-1)//maxsz
-    # packing lower bounds, several element orders
-    base=sorted(range(U),key=lambda e:len(elem[e]))
-    orders=[base,base[::-1]]
-    rng=12345
-    for _ in range(14):
-        o=base[:]
-        for i in range(U-1,0,-1):
-            rng=(rng*1103515245+12345)&0x7fffffff
-            j=rng%(i+1); o[i],o[j]=o[j],o[i]
-        orders.append(o)
-    for o in orders:
+            b=m&-m; sig[b.bit_length()-1]|=1<<j; m^=b
+    keep_e=[];kept_sigs=[]
+    for e in sorted(range(U),key=lambda e:sig[e].bit_count()):
+        se=sig[e]
+        if any(se&ks==ks for ks in kept_sigs): continue
+        kept_sigs.append(se); keep_e.append(e)
+    if len(keep_e)<U:
+        remap={e:i for i,e in enumerate(sorted(keep_e))}
+        newsets=set()
+        for s in sets:
+            ns=0;m=s
+            while m:
+                b=m&-m;e=b.bit_length()-1;m^=b
+                if e in remap: ns|=1<<remap[e]
+            if ns: newsets.add(ns)
+        U=len(keep_e); full=(1<<U)-1; sets=sorted(newsets,key=lambda s:-s.bit_count())
+        kept=[]
+        for s in sets:
+            for t in kept:
+                if s|t==t: break
+            else: kept.append(s)
+        sets=kept
+    elem=[[] for _ in range(U)];conf=[0]*U;setelems=[]
+    for s in sets:
+        els=[];m=s
+        while m:
+            b=m&-m;e=b.bit_length()-1;elem[e].append(s);conf[e]|=s;els.append(e);m^=b
+        setelems.append(els)
+    deg=[len(elem[e]) for e in range(U)]
+    unc=full;ub=0
+    while unc:
+        best=max(sets,key=lambda s:(s&unc).bit_count());unc&=~best;ub+=1
+    maxsz=sets[0].bit_count();lb=(U+maxsz-1)//maxsz
+    pack_order=sorted(range(U),key=lambda e:deg[e])
+    for order in (pack_order,pack_order[::-1]):
         blocked=0;cnt=0
-        for e in o:
+        for e in order:
             if (blocked>>e)&1: continue
-            cnt+=1
-            for s in elem[e]: blocked|=s
+            cnt+=1;blocked|=conf[e]
         if cnt>lb: lb=cnt
     if lb>=ub: return ub
+    # dual weights via gradient ascent
+    w=[1.0/maxsz]*U
+    for it in range(ITERS):
+        lr=0.5/(U*(1+it*0.05))
+        grad=[1.0]*U
+        for els in setelems:
+            tot=0.0
+            for e in els: tot+=w[e]
+            if tot>1.0:
+                pen=10.0*(tot-1.0)
+                for e in els: grad[e]-=pen
+        for e in range(U):
+            v=w[e]+lr*grad[e]
+            w[e]=v if v>0 else 0.0
+    mx=0.0
+    for els in setelems:
+        tot=sum(w[e] for e in els)
+        if tot>mx: mx=tot
+    if mx>1.0: w=[x/mx for x in w]
+    D=1000
+    wi=[int(x*D) for x in w]  # floor keeps feasible-ish (scaled)
+    # verify feasibility with wi: set sum <= D ? floor ensures <= D*mx/mx = D approx; check
+    # chunk tables 8-bit
+    nch=(U+7)//8
+    tables=[]
+    for c in range(nch):
+        tab=[0]*256
+        for mask in range(1,256):
+            b=mask&-mask;bit=b.bit_length()-1;e=c*8+bit
+            tab[mask]=tab[mask^b]+(wi[e] if e<U else 0)
+        tables.append(tab)
+    root_w=sum(wi)
+    lb2=(root_w+D-1)//D
+    if lb2>lb: lb=lb2
+    if lb>=ub: return ub
+    elem_sorted=[sorted(elem[e],key=lambda s:-s.bit_count()) for e in range(U)]
     def feasible(k):
+        failed={}
         def dfs(unc,depth):
             if not unc: return True
             rem=k-depth
             if rem==0: return False
             if unc.bit_count()>rem*maxsz: return False
-            # uncovered element with fewest covering sets
+            # dual bound
+            ssum=0;u=unc
+            for tab in tables:
+                ssum+=tab[u&255];u>>=8
+                if ssum>rem*D: break
+            if ssum>rem*D: return False
+            prev=failed.get(unc,-1)
+            if prev>=rem: return False
+            blocked=0;cnt=0
+            for e in (pack_order if rem<=3 else ()):
+                if (unc>>e)&1 and not (blocked>>e)&1:
+                    cnt+=1
+                    if cnt>rem:
+                        if rem>prev: failed[unc]=rem
+                        return False
+                    blocked|=conf[e]
             best_e=-1;bn=999;m=unc
             while m:
                 b=m&-m;e=b.bit_length()-1;m^=b
-                n=len(elem[e])
+                n=deg[e]
                 if n<bn: bn=n;best_e=e
                 if n==1: break
-            for s in elem[best_e]:
-                if dfs(unc&~s,depth+1): return True
+            cands=[]
+            for s in elem_sorted[best_e]:
+                g=s&unc
+                if any(g|h==h for h in cands): continue
+                cands=[h for h in cands if h|g!=g];cands.append(g)
+            cands.sort(key=lambda g:-g.bit_count())
+            for g in cands:
+                if dfs(unc&~g,depth+1): return True
+            if rem>prev: failed[unc]=rem
             return False
         return dfs(full,0)
     for k in range(lb,ub):
         if feasible(k): return k
     return ub
-
 def main():
     inp=None;outp=None
     if os.path.isdir('/input'):
         for f in os.listdir('/input'):
-            if f.endswith('.in'):
-                inp='/input/'+f; outp='/output/'+f[:-3]+'.out'; break
+            if f.endswith('.in'): inp='/input/'+f;outp='/output/'+f[:-3]+'.out';break
     data=open(inp,'rb').read() if inp else sys.stdin.buffer.read()
     nums=list(map(int,data.split()))
     if not nums: return
@@ -98,6 +158,6 @@ def main():
         ans.append(str(solve_one(U,sets)))
     out=('\n'.join(ans)+'\n').encode()
     if outp:
-        os.makedirs('/output',exist_ok=True); open(outp,'wb').write(out)
+        os.makedirs('/output',exist_ok=True);open(outp,'wb').write(out)
     else: sys.stdout.buffer.write(out)
 if __name__=='__main__': main()
