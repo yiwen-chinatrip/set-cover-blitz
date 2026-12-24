@@ -1,6 +1,6 @@
-import os,sys,math
+import os,sys
 sys.setrecursionlimit(10000)
-ITERS=40
+ITERS=60
 def solve_one(U,sets):
     full=(1<<U)-1
     sets=list({s for s in sets if s})
@@ -92,52 +92,83 @@ def solve_one(U,sets):
             b=mask&-mask;bit=b.bit_length()-1;e=c*8+bit
             tab[mask]=tab[mask^b]+(wi[e] if e<U else 0)
         tables.append(tab)
+    while len(tables)<5: tables.append([0]*256)
     root_w=sum(wi)
     lb2=(root_w+D-1)//D
     if lb2>lb: lb=lb2
     if lb>=ub: return ub
+    t0,t1,t2,t3,t4=tables
+    def wsum0(g):
+        return t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255]
+    unc=full;c=0
+    while unc:
+        best=max(sets,key=lambda s:wsum0(s&unc));unc&=~best;c+=1
+    if c<ub: ub=c
+    if lb>=ub: return ub
     elem_sorted=[sorted(elem[e],key=lambda s:-s.bit_count()) for e in range(U)]
+
+    def beam_find(k,B):
+        states=[full]
+        for depth in range(k):
+            cand={}
+            for unc in states:
+                best_e=-1;bn=999;m=unc
+                while m:
+                    b=m&-m;e=b.bit_length()-1;m^=b
+                    if deg[e]<bn: bn=deg[e];best_e=e
+                gs0={s&unc for s in elem_sorted[best_e]}
+                gs=[]
+                for g in sorted(gs0,key=lambda g:-g.bit_count()):
+                    if any(g|h==h for h in gs): continue
+                    gs.append(g)
+                for g in gs:
+                    r=unc&~g
+                    if not r: return True
+                    if r not in cand:
+                        t=0;u=r
+                        for tab in tables:
+                            t+=tab[u&255];u>>=8
+                        cand[r]=r.bit_count()
+            if not cand: return False
+            states=sorted(cand,key=cand.get)[:B]
+        return False
+    def wsum(g):
+        return t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255]
+    failed={}
     def feasible(k):
-        failed={}
-        def dfs(unc,depth):
+        def dfs(unc,rem,wleft,pc):
             if not unc: return True
-            rem=k-depth
-            if rem==0: return False
-            if unc.bit_count()>rem*maxsz: return False
-            # dual bound
-            ssum=0;u=unc
-            for tab in tables:
-                ssum+=tab[u&255];u>>=8
-                if ssum>rem*D: break
-            if ssum>rem*D: return False
+            if rem==0 or wleft>rem*D or pc>rem*maxsz: return False
             prev=failed.get(unc,-1)
             if prev>=rem: return False
-            blocked=0;cnt=0
-            for e in (pack_order if rem<=3 else ()):
-                if (unc>>e)&1 and not (blocked>>e)&1:
-                    cnt+=1
-                    if cnt>rem:
-                        if rem>prev: failed[unc]=rem
-                        return False
-                    blocked|=conf[e]
+            if rem<=2:
+                blocked=0;cnt=0
+                for e in pack_order:
+                    bit=1<<e
+                    if unc&bit and not blocked&bit:
+                        cnt+=1
+                        if cnt>rem:
+                            if rem>prev: failed[unc]=rem
+                            return False
+                        blocked|=conf[e]
             best_e=-1;bn=999;m=unc
             while m:
                 b=m&-m;e=b.bit_length()-1;m^=b
                 n=deg[e]
                 if n<bn: bn=n;best_e=e
                 if n==1: break
+            gs={s&unc for s in elem_sorted[best_e]}
             cands=[]
-            for s in elem_sorted[best_e]:
-                g=s&unc
+            for g in sorted(gs,key=lambda g:-wsum(g)):
                 if any(g|h==h for h in cands): continue
-                cands=[h for h in cands if h|g!=g];cands.append(g)
-            cands.sort(key=lambda g:-g.bit_count())
+                cands.append(g)
             for g in cands:
-                if dfs(unc&~g,depth+1): return True
+                if dfs(unc&~g,rem-1,wleft-wsum(g),pc-g.bit_count()): return True
             if rem>prev: failed[unc]=rem
             return False
-        return dfs(full,0)
+        return dfs(full,k,root_w,U)
     for k in range(lb,ub):
+        if k>lb and beam_find(k,25): return k
         if feasible(k): return k
     return ub
 def main():
