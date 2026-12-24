@@ -68,7 +68,7 @@ def solve_one(U,sets):
     # dual weights via gradient ascent
     w=[1.0/maxsz]*U
     for it in range(ITERS):
-        lr=0.5/(U*(1+it*0.05))
+        lr=0.8/(U*(1+it*0.05))
         grad=[1.0]*U
         for els in setelems:
             tot=0.0
