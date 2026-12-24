@@ -1,6 +1,6 @@
 import os,sys
 sys.setrecursionlimit(10000)
-ITERS=60
+ITERS=35
 def solve_one(U,sets):
     full=(1<<U)-1
     sets=list({s for s in sets if s})
@@ -51,7 +51,11 @@ def solve_one(U,sets):
     deg=[len(elem[e]) for e in range(U)]
     unc=full;ub=0
     while unc:
-        best=max(sets,key=lambda s:(s&unc).bit_count());unc&=~best;ub+=1
+        bc=-1
+        for st in sets:
+            c=(st&unc).bit_count()
+            if c>bc: bc=c;best=st
+        unc&=~best;ub+=1
     maxsz=sets[0].bit_count();lb=(U+maxsz-1)//maxsz
     pack_order=sorted(range(U),key=lambda e:deg[e])
     for order in (pack_order,pack_order[::-1]):
@@ -102,20 +106,22 @@ def solve_one(U,sets):
         return t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255]
     unc=full;c=0
     while unc:
-        best=max(sets,key=lambda s:wsum0(s&unc));unc&=~best;c+=1
+        bw=-1
+        for st in sets:
+            g=st&unc;wv=t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255]
+            if wv>bw: bw=wv;best=st
+        unc&=~best;c+=1
     if c<ub: ub=c
     if lb>=ub: return ub
-    elem_sorted=[sorted(elem[e],key=lambda s:-s.bit_count()) for e in range(U)]
+    elem_sorted=[sorted(elem[e],key=lambda s:-wsum0(s)) for e in range(U)]
 
     def beam_find(k,B):
         states=[full]
         for depth in range(k):
             cand={}
             for unc in states:
-                best_e=-1;bn=999;m=unc
-                while m:
-                    b=m&-m;e=b.bit_length()-1;m^=b
-                    if deg[e]<bn: bn=deg[e];best_e=e
+                for e in pack_order:
+                    if unc>>e&1: best_e=e;break
                 gs0={s&unc for s in elem_sorted[best_e]}
                 gs=[]
                 for g in sorted(gs0,key=lambda g:-g.bit_count()):
@@ -151,24 +157,22 @@ def solve_one(U,sets):
                             if rem>prev: failed[unc]=rem
                             return False
                         blocked|=conf[e]
-            best_e=-1;bn=999;m=unc
-            while m:
-                b=m&-m;e=b.bit_length()-1;m^=b
-                n=deg[e]
-                if n<bn: bn=n;best_e=e
-                if n==1: break
-            gs={s&unc for s in elem_sorted[best_e]}
+            for e in pack_order:
+                if unc>>e&1: best_e=e;break
             cands=[]
-            for g in sorted(gs,key=lambda g:-wsum(g)):
-                if any(g|h==h for h in cands): continue
-                cands.append(g)
-            for g in cands:
-                if dfs(unc&~g,rem-1,wleft-wsum(g),pc-g.bit_count()): return True
+            for st in elem_sorted[best_e]:
+                g=st&unc
+                for h,_,_ in cands:
+                    if g|h==h: break
+                else:
+                    cands.append((g,t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255],g.bit_count()))
+            for g,wg,gpc in cands:
+                if dfs(unc&~g,rem-1,wleft-wg,pc-gpc): return True
             if rem>prev: failed[unc]=rem
             return False
         return dfs(full,k,root_w,U)
     for k in range(lb,ub):
-        if k>lb and beam_find(k,25): return k
+        if k>lb and beam_find(k,30): return k
         if feasible(k): return k
     return ub
 def main():
