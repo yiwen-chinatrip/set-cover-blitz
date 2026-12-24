@@ -124,51 +124,51 @@ def solve_one(U,sets):
                     if unc>>e&1: best_e=e;break
                 gs0={s&unc for s in elem_sorted[best_e]}
                 gs=[]
-                for g in sorted(gs0,key=lambda g:-g.bit_count()):
+                for g in sorted(gs0,key=int.bit_count,reverse=True):
                     if any(g|h==h for h in gs): continue
                     gs.append(g)
-                for g in gs:
+                for g in gs[:5]:
                     r=unc&~g
                     if not r: return True
                     if r not in cand:
-                        t=0;u=r
-                        for tab in tables:
-                            t+=tab[u&255];u>>=8
-                        cand[r]=r.bit_count()
+                        cand[r]=t0[r&255]+t1[r>>8&255]+t2[r>>16&255]+t3[r>>24&255]+t4[r>>32&255]
             if not cand: return False
             states=sorted(cand,key=cand.get)[:B]
         return False
     def wsum(g):
         return t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255]
     failed={}
+    pack_bits=[(1<<e,e) for e in pack_order]
     def feasible(k):
+        Dloc=D;ms=maxsz;es=elem_sorted;pb=pack_bits;cf=conf;fl=failed
+        a0,a1,a2,a3,a4=t0,t1,t2,t3,t4
         def dfs(unc,rem,wleft,pc):
             if not unc: return True
-            if rem==0 or wleft>rem*D or pc>rem*maxsz: return False
-            prev=failed.get(unc,-1)
+            if rem==0 or wleft>rem*Dloc or pc>rem*ms: return False
+            prev=fl.get(unc,-1)
             if prev>=rem: return False
             if rem<=2:
                 blocked=0;cnt=0
-                for e in pack_order:
-                    bit=1<<e
+                for bit,e in pb:
                     if unc&bit and not blocked&bit:
                         cnt+=1
                         if cnt>rem:
-                            if rem>prev: failed[unc]=rem
+                            if rem>prev: fl[unc]=rem
                             return False
-                        blocked|=conf[e]
-            for e in pack_order:
-                if unc>>e&1: best_e=e;break
-            cands=[]
-            for st in elem_sorted[best_e]:
+                        blocked|=cf[e]
+            for bit,e in pb:
+                if unc&bit: best_e=e;break
+            gs=[];ws=[];ps=[]
+            for st in es[best_e]:
                 g=st&unc
-                for h,_,_ in cands:
+                for h in gs:
                     if g|h==h: break
                 else:
-                    cands.append((g,t0[g&255]+t1[g>>8&255]+t2[g>>16&255]+t3[g>>24&255]+t4[g>>32&255],g.bit_count()))
-            for g,wg,gpc in cands:
-                if dfs(unc&~g,rem-1,wleft-wg,pc-gpc): return True
-            if rem>prev: failed[unc]=rem
+                    gs.append(g);ws.append(a0[g&255]+a1[g>>8&255]+a2[g>>16&255]+a3[g>>24&255]+a4[g>>32&255]);ps.append(g.bit_count())
+            rem1=rem-1
+            for idx in range(len(gs)):
+                if dfs(unc&~gs[idx],rem1,wleft-ws[idx],pc-ps[idx]): return True
+            if rem>prev: fl[unc]=rem
             return False
         return dfs(full,k,root_w,U)
     for k in range(lb,ub):
